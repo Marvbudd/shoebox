@@ -299,6 +299,14 @@ When you need to remove duplicate, low-quality, or broken media references, Medi
 3. Use the delete review dialog to choose whether to remove metadata only, trash the file, or trash both symlink and target
 4. If you are working from a collection queue, Shoebox advances to the next item after a successful delete
 
+### Finding Duplicate Photos
+
+Choose **Archive > Find Duplicate Photos** to scan all photos in the current archive. Shoebox displays reading and comparison progress, then writes a report named `duplicate-photos-<timestamp>.html` beside `accessions.json`. Choose **Open Report** in the completion dialog to view it in your browser.
+
+The report groups related likely matching pairs and shows thumbnails, Shoebox links, archive paths, symlink targets when applicable, dimensions and file sizes. Click an archive path to open a photo. Groups connect pairs that share a photo; not every photo in a group necessarily matches every other photo in that group.
+
+The comparison can find resized or recompressed copies without relying on filenames or dates. It does not modify or delete any photos. Matches are suggestions, not proof: review each pair before using Media Manager to remove an item. Unrelated photos may be suggested, and cropped or heavily edited copies can be missed. Photos that could not be read are listed in the report.
+
 ### Deleting Unused Person Records
 
 Keep your Person Library clean by removing person records that are no longer referenced:

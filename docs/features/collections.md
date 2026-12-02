@@ -94,17 +94,25 @@ This allows you to either focus on the collection or browse your full archive wh
 
 ## Exporting Collections
 
-The export feature creates a standalone directory that can be shared with others.
+Export a collection as a Shoebox archive, a folder of labelled photos, or both. Slides can be viewed in an ordinary photo viewer or slideshow without Shoebox.
 
 ### How Export Works
 
-1. Load the collection you want to export
-2. Go to **Collections > Export Collection** (appears in menu when collection is active)
-3. Shoebox creates a new directory in the **parent directory** of your `accessions.json` file
+1. Select the collection you want to export.
+2. Choose **Collections > Export Collection...**. The command appears when a collection is active.
+3. Choose an export location, or keep the default: the parent of the directory containing the current `accessions.json` file. Shoebox creates a subdirectory named for the collection key there.
+4. Select **Shoebox collection**, **Slides**, or both. For Slides, choose whether to include people labels, date, location and description, and check the preview.
+5. Click **Export**. Confirm replacement if requested. For a Shoebox collection, you may also validate it before export.
+
+Shoebox displays progress and reports missing or failed items. If the destination overlaps a source-media directory, choose a different folder.
+
+::: warning Replacing an existing export
+When **Shoebox collection** is selected, re-exporting removes everything already in the collection output directory except its `slides` folder, including any unrelated files you placed there. When **Slides** is selected, its existing `slides` folder is replaced. Selecting both replaces both outputs. Confirm the destination before proceeding and keep other files elsewhere.
+:::
 
 ### What Gets Exported
 
-The export directory is created automatically with all necessary files and media:
+When **Shoebox collection** is selected, the export directory contains:
 
 #### 1. `accessions.json`
 A complete, standalone archive file containing:
@@ -139,52 +147,40 @@ Shoebox automatically tries each method in order and uses the first one that suc
 
 **Missing Items**: If any items in the collection are no longer in the archive, they are skipped and reported in the warnings section of the export dialog.
 
+### Slides
+
+When **Slides** is selected, Shoebox renders collection photos as full-resolution JPEGs in the output directory's `slides/` folder. Audio and video are not included. The selected annotations are drawn onto the image: location at the upper left, date at the lower left, description centered at the bottom, and people labels near their faces. The original photos are not modified.
+
+After a successful Slides export, the date, location and description choices are also used for Shift-click photo snapshots in the Main Window and Media Manager. A snapshot's face labels and regions follow that window's **Face Labels** mode; the Slides **People labels** checkbox controls Slides only. The two windows save their Face Labels modes separately. Previewing or cancelling the export does not save new annotation choices.
+
+Shift-click snapshots are high-quality JPEGs. JPEG is lossy and transparent areas are rendered white; originals are not modified. The text is visible on the JPEG itself; this does not promise that it is stored as editable EXIF or other embedded metadata.
+
+Slides-only export does not create a Shoebox archive or its media folders. If no photos can be rendered, an existing `slides/` folder is left unchanged. If some fail, the export reports warnings and replaces the folder with the successfully rendered slides.
+
 ### Directory Structure
 
-After export, you'll have a complete, ready-to-use collection:
+When both options are selected, the result looks like this:
 ```
-/parent-directory/
-  ├── your-archive/
-  │   ├── accessions.json          (your main archive)
-  │   ├── collections/
-  │   ├── audio/
-  │   ├── photo/
-  │   └── video/
-  └── collection-key/              (exported collection - ready to use)
-      ├── accessions.json          (collection subset)
-      ├── audio/                   (linked or copied media files)
-      ├── photo/                   (linked or copied media files)
-      └── video/                   (linked or copied media files)
+chosen-export-folder/
+   collection-key/
+      accessions.json    (Shoebox collection subset)
+      audio/             (linked or copied media)
+      photo/             (linked or copied media)
+      video/             (linked or copied media)
+      slides/            (rendered JPEG photos)
 ```
 
-The export is **immediately ready to use** - no additional steps required. Open the exported `accessions.json` in Shoebox to browse the collection.
+Open the exported `accessions.json` in Shoebox to browse the archive, or open the JPEGs in `slides/` with a photo viewer.
 
 ### Sharing Collections
 
 To share a collection with others:
 
-**If exported with symlinks or hard links:**
-1. Copy the exported directory to an external drive or network location
-2. The links will be resolved during copy, creating actual file copies
-3. Share the complete directory
+**Slides:** Share the `slides/` folder directly. Its JPEGs are independent rendered files and do not require Shoebox.
 
-**If exported with file copies:**
-1. The export directory is already a complete, standalone copy
-2. Simply share the entire directory as-is
+**Shoebox collection:** Open the exported `accessions.json` in Shoebox. Media may be symlinks or hard links rather than copies. Symlinks can point back to the original archive and may break on another computer; copying tools do not all follow them. Ensure the shared copy contains the actual media files, and test it independently before sharing.
 
-**Alternative - Re-export for sharing:**
-If you want to ensure the export uses file copies (not links):
-- Move or copy your archive to a different drive
-- Export the collection
-- Shoebox will automatically use file copies (cross-filesystem limitation)
-- This creates a guaranteed standalone copy
-
-The recipient can:
-1. Copy the directory to their system
-2. Open the `accessions.json` file in Shoebox
-3. Browse the collection as a standalone archive
-
-This allows you to share themed subsets of your archive with only the relevant items, without duplicating your entire archive during the export process.
+The Shoebox archive and Slides can be exported independently or together. Re-exporting the Shoebox archive preserves `slides/` unless Slides is also selected.
 
 ## Use Cases
 

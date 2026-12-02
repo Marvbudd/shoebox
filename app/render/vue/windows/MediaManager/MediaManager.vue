@@ -993,8 +993,8 @@ import { formatPersonName, expandPersonsByLastName, getPersonDisplayName } from 
 import DateInput from '../../components/DateInput.vue';
 import PersonSelectButton from '../../components/PersonSelectButton.vue';
 import { hasUnsupportedCodec } from '../../shared/videoCodecDetection.js';
-import { computeFaceOverlayLayout, drawFaceOverlaysToCanvas, FACE_OVERLAY_MODE, FACE_OVERLAY_STYLE, getNextFaceOverlayMode, normalizeFaceOverlayMode } from '../../shared/faceOverlayEngine.js';
-import { renderPreviewSnapshotDataUrl, renderSnapshotDataUrlFromImageSource } from '../../shared/previewSnapshotRenderer.js';
+import { computeFaceOverlayLayout, drawFaceOverlaysToCanvas, FACE_OVERLAY_MODE, FACE_OVERLAY_STYLE, getNextFaceOverlayMode, resolveSavedFaceOverlayMode } from '../../shared/faceOverlayEngine.js';
+import { renderSnapshotDataUrlFromImageSource } from '../../shared/previewSnapshotRenderer.js';
 import { buildSnapshotFacesFromDetected, buildSingleSnapshotFace } from '../../shared/snapshotFaceBuilders.js';
 import { mergeAssignedFacesIntoCurrent } from './faceMergeHelper.js';
 
@@ -1171,24 +1171,9 @@ const clearFaceHoverState = () => {
   drawFaceOverlays();
 };
 
-const isValidFaceOverlayMode = (mode) => {
-  return [
-    FACE_OVERLAY_MODE.OFF,
-    FACE_OVERLAY_MODE.ON,
-    FACE_OVERLAY_MODE.REGIONS,
-    FACE_OVERLAY_MODE.ALL
-  ].includes(mode);
-};
-
 const persistFaceTagsMode = async (mode = faceTagsMode.value) => {
   await window.electronAPI.setConfig('mediaManager:faceTagsMode', mode);
   await window.electronAPI.setConfig('mediaManager:showFaceTags', mode !== FACE_OVERLAY_MODE.OFF);
-};
-
-const ensureFaceTagsVisible = () => {
-  if (faceTagsMode.value === FACE_OVERLAY_MODE.OFF) {
-    faceTagsMode.value = FACE_OVERLAY_MODE.REGIONS;
-  }
 };
 
 const cycleFaceTagsMode = async () => {
@@ -1944,22 +1929,10 @@ const openMediaSnapshotWindow = async () => {
       getLabelForFaceIndex: getPersonLabelForFaceIndex
     });
 
-    const snapshotResult = renderPreviewSnapshotDataUrl({
-      imageElement: imageElement.value,
-      faces,
-      mode: faceTagsMode.value,
-      hoveredFaceIndex: hoveredFaceIndex.value
-    });
-
-    if (!snapshotResult.success) {
-      statusMessage.value = { type: 'error', text: `Failed to create snapshot: ${snapshotResult.error || 'unknown error'}` };
-      scheduleStatusMessageClear(3000);
-      return;
-    }
-
-    const result = await window.electronAPI.openMediaSnapshotImageExternal({
-      dataUrl: snapshotResult.dataUrl,
+    const result = await window.electronAPI.openMediaSnapshotExternal({
+      type: item.value.type,
       link: item.value.link,
+      overlaySnapshot: { faces, mode: faceTagsMode.value }
     });
 
     if (!result?.success) {
@@ -2072,7 +2045,6 @@ const loadExistingFaceBioData = async ({ merge = false } = {}) => {
         detectedFaces.value = merged.detectedFaces;
         matchedFaces.value = merged.matchedFaces;
         unmatchedFaces.value = merged.unmatchedFaces;
-        ensureFaceTagsVisible();
         facesLoadedFromBioData.value = true;
         lastUsedModel.value = selectedModel;
 
@@ -2093,7 +2065,6 @@ const loadExistingFaceBioData = async ({ merge = false } = {}) => {
       matchedFaces.value = loadedMatchedFaces;
       unmatchedFaces.value = [];
       candidateFaceIDsByIndex.value = {};
-      ensureFaceTagsVisible();
       facesLoadedFromBioData.value = true;
       lastUsedModel.value = selectedModel;
       
@@ -2176,7 +2147,6 @@ const loadExistingCandidateFaces = async () => {
         }
       }
 
-      ensureFaceTagsVisible();
       facesLoadedFromBioData.value = false;
       const matched = matchedFaces.value.length;
       const unmatched = unmatchedFaces.value.length;
@@ -2296,7 +2266,6 @@ const handleDetectFaces = async () => {
       
       if (detectedFaces.value.length === 0) {
         faceDetectionStatus.value = `No faces detected (${modelNames})`;
-        faceTagsMode.value = FACE_OVERLAY_MODE.OFF;
       } else {
         // Step 2: Try to match faces to existing persons in the item
         faceDetectionStatus.value = 'Matching faces to people...';
@@ -2365,8 +2334,6 @@ const handleDetectFaces = async () => {
           faceDetectionStatus.value = `${modelNames}: ${detectedFaces.value.length} ${detectedFaces.value.length === 1 ? 'face' : 'faces'} detected`;
         }
         
-        ensureFaceTagsVisible();
-        
         // Wait for next tick to ensure canvas is rendered
         setTimeout(() => {
           drawFaceOverlays();
@@ -2375,12 +2342,10 @@ const handleDetectFaces = async () => {
     } else {
       faceDetectionStatus.value = `Error: ${result.error}`;
       detectedFaces.value = [];
-      faceTagsMode.value = FACE_OVERLAY_MODE.OFF;
     }
   } catch (err) {
     faceDetectionStatus.value = `Error: ${err.message}`;
     detectedFaces.value = [];
-    faceTagsMode.value = FACE_OVERLAY_MODE.OFF;
   } finally {
     detectingFaces.value = false;
   }
@@ -3793,6 +3758,7 @@ const drawFaceOverlays = () => {
       renderHeight: canvas.height,
       mode: faceTagsMode.value,
       hoveredFaceIndex: hasValidHoveredFace ? hoveredIndex : null,
+      highlightHoveredRegion: hoveringFaceControl.value,
       measureText: (text) => ctx.measureText(text).width
     });
 
@@ -4475,12 +4441,7 @@ onMounted(async () => {
     }
     faceDebugEnabled.value = savedFaceDebugEnabled === true || savedFaceDebugEnabled === 'true';
 
-    const normalizedMode = normalizeFaceOverlayMode(savedFaceTagsMode);
-    if (isValidFaceOverlayMode(normalizedMode)) {
-      faceTagsMode.value = normalizedMode;
-    } else {
-      faceTagsMode.value = savedShowFaceTags ? FACE_OVERLAY_MODE.REGIONS : FACE_OVERLAY_MODE.OFF;
-    }
+    faceTagsMode.value = resolveSavedFaceOverlayMode(savedFaceTagsMode, savedShowFaceTags);
 
     isInitializingFaceTagsMode.value = false;
     isInitializingThresholds.value = false;

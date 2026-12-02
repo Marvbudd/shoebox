@@ -49,6 +49,12 @@ AI-powered face recognition to identify people in your photos.
 
 For large collection workflows, see [Batch Face Processing (Phase 1)](./face-detection.md#batch-face-processing-phase-1) and then use Person Manager **Match Unassigned** for descriptor-by-descriptor person-centric review.
 
+### 🔍 Duplicate Photo Identification
+
+Find likely duplicate photos by comparing their visual content, even when filenames or image dimensions differ. Shoebox writes a report with thumbnails, archive paths and symlink targets for review; it does not delete photos automatically. Matches are suggestions and should be checked before removing anything.
+
+[Finding Duplicate Photos](./metadata.md#finding-duplicate-photos)
+
 ### 🗂️ Collections
 
 Create subsets of your archive for sharing or thematic grouping.

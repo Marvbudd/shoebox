@@ -16,6 +16,7 @@ Shoebox is a cross-platform desktop application for managing your family archive
 - 📸 **Multimedia Archive**: Organize photos, videos, and audio in one place
 - 🎞️ **Slideshow Mode**: Auto-cycling photo frame with speed control, random mode, and direction reversal
 - 👤 **Face Detection**: AI-powered face recognition and tagging under user control
+- 🔍 **Duplicate Photo Identification**: Find likely duplicate photos, including resized copies, for manual review
 - 🗂️ **Collections**: Create themed subsets for sharing or presentations with set operations support
 - � **Multiple Archives**: Organize across multiple archives with person identity consistency and intelligent conflict detection
 - �📝 **Rich Metadata**: Document people, places, dates, and stories

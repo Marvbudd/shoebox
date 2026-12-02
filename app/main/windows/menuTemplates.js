@@ -10,7 +10,7 @@ import { Menu } from 'electron';
  * @param {Object} options - Menu configuration options
  * @param {boolean} options.showCollection - Whether to show export collection option
  * @param {Function} options.chooseAccessionsPath - Handler for choosing accessions file
- * @param {Function} options.buildCollection - Handler for exporting collection
+ * @param {Function} options.buildCollection - Opens the combined collection export workflow
  * @param {Function} options.createCreateAccessionsWindow - Handler for create accessions window
  * @param {Function} options.createUpdateCollectionWindow - Handler for update collection window
  * @param {Function} options.createPersonManagerWindow - Handler for person manager window
@@ -48,6 +48,7 @@ export function createMainMenu(options) {
     createCollectionManagerWindow,
     createTreeWindow,
     validateDatabase,
+    findDuplicatePhotos,
     validateCollection,
     showAbout,
     backupArchive,
@@ -105,6 +106,10 @@ export function createMainMenu(options) {
           label: '&Validate',
           click: validateDatabase
         },
+        {
+          label: 'Find D&uplicate Photos...',
+          click: findDuplicatePhotos
+        },
         { type: 'separator' },
         {
           label: '&Backup Archive',
@@ -120,7 +125,7 @@ export function createMainMenu(options) {
           click: importPersonsFromArchive
         },
         {
-          label: 'Import &Archive...',
+          label: 'Import Ar&chive...',
           click: () => importArchive()
         },
         { type: 'separator' },
@@ -185,7 +190,7 @@ export function createMainMenu(options) {
           click: createSymlinkNamedCollections
         },
         (showCollection ? {
-          label: 'E&xport Collection',
+          label: 'E&xport Collection...',
           click: buildCollection
         } : null)
       ].filter(item => item !== null)

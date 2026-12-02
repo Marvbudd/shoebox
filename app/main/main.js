@@ -60,7 +60,9 @@ import { createRequire } from 'module';
 import nconf from 'nconf';
 import { AccessionClass } from '../main/utils/AccessionClass.js';
 import { FaceDetectionService } from '../main/utils/FaceDetectionService.js';
-import { hmsToSeconds, verifyAccessions as verifyAccessionsHelper, resetAccessions as resetAccessionsHelper, buildCollection as buildCollectionHelper, generateTimestamp } from '../main/utils/helpers.js';
+import { findDuplicatePhotos as scanDuplicatePhotos } from '../main/utils/DuplicatePhotoService.js';
+import { hmsToSeconds, verifyAccessions as verifyAccessionsHelper, resetAccessions as resetAccessionsHelper, buildCollection as buildCollectionHelper, generateTimestamp, assertCollectionExportDestinationSafe, getCollectionExportDirectory } from '../main/utils/helpers.js';
+import { DEFAULT_COLLECTION_EXPORT_OPTIONS, exportCollectionSlides, getCollectionExportOptionsForSave, getCollectionSlidePreview, normalizeCollectionExportOptions } from '../main/utils/PhotoExportService.js';
 import { createMainMenu, createMinimalMenu } from '../main/windows/menuTemplates.js';
 import * as windowManager from '../main/windows/windowManager.js';
 import { registerPersonHandlers } from '../main/ipc/personHandlers.js';
@@ -413,6 +415,47 @@ const createWindow = () => {
       nconf.set(key, value);
       nconf.save('user');
       return { success: true };
+    });
+
+    ipcMain.handle('collection:slidePreview', async (event, collectionKey, metadataOptions) => {
+      try {
+        if (event.sender !== mainWindow?.webContents) throw new Error('Export preview is only available from the Main Window.');
+        verifyAccessions();
+        return await getCollectionSlidePreview(accessionClass, collectionKey, metadataOptions);
+      } catch (error) {
+        return { link: null, dataUrl: null, error: error.message || String(error) };
+      }
+    });
+
+    ipcMain.handle('collection:exportDestination:choose', async (event, currentRoot, collectionKey) => {
+      try {
+        if (event.sender !== mainWindow?.webContents) throw new Error('Destination selection is only available from the Main Window.');
+        const accessionsPath = nconf.get('db:accessionsPath');
+        const defaultRoot = path.resolve(path.dirname(accessionsPath), '..');
+        const result = await dialog.showOpenDialog(mainWindow, {
+          title: 'Choose Collection Export Folder',
+          defaultPath: currentRoot || defaultRoot,
+          properties: ['openDirectory', 'createDirectory']
+        });
+        if (result.canceled || !result.filePaths[0]) return { canceled: true };
+
+        const destinationRoot = path.resolve(result.filePaths[0]);
+        await assertCollectionExportDestinationSafe(accessionClass, collectionKey, accessionsPath, destinationRoot);
+        return {
+          canceled: false,
+          destinationRoot,
+          existing: getCollectionExportOutputState(collectionKey, destinationRoot)
+        };
+      } catch (error) {
+        return { error: error.message || String(error) };
+      }
+    });
+
+    ipcMain.handle('collection:export', async (event, request) => {
+      if (event.sender !== mainWindow?.webContents) {
+        return { success: false, error: 'Collection export is only available from the Main Window.' };
+      }
+      return performCollectionExport(request, event.sender);
     });
 
     // ===== Person Library IPC Handlers =====
@@ -2248,6 +2291,47 @@ async function importArchive(providedSourceFilePath = null, providedSourceData =
   }
 } // importArchive
 
+let duplicatePhotoScanRunning = false;
+
+async function findDuplicatePhotos() {
+  if (duplicatePhotoScanRunning) return;
+  try {
+    verifyAccessions();
+    const scanWindow = mainWindow;
+    const scanArchive = accessionClass;
+    duplicatePhotoScanRunning = true;
+    const sendProgress = progress => {
+      if (scanWindow && !scanWindow.isDestroyed()) {
+        scanWindow.webContents.send('duplicatePhotos:progress', progress);
+      }
+    };
+    sendProgress({ phase: 'scan', completed: 0, total: 0 });
+    await new Promise(resolve => setImmediate(resolve));
+    const result = await scanDuplicatePhotos(scanArchive, progress => {
+      if (progress.completed === progress.total || progress.completed % 10 === 0) sendProgress(progress);
+    });
+    sendProgress({ phase: 'done' });
+    const response = await dialog.showMessageBox(scanWindow, {
+      type: 'info',
+      title: 'Duplicate Photo Scan Complete',
+      message: `Found ${result.matchCount} possible matching pair(s) among ${result.photoCount} photos.`,
+      detail: `Report: ${result.reportPath}${result.errors.length ? `\n${result.errors.length} photo(s) could not be scanned; see the report.` : ''}`,
+      buttons: ['Open Report', 'Close'],
+      defaultId: 0,
+      cancelId: 1
+    });
+    if (response.response === 0) {
+      const error = await shell.openPath(result.reportPath);
+      if (error) await dialog.showMessageBox(scanWindow, { type: 'error', title: 'Unable to Open Report', message: error });
+    }
+  } catch (error) {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('duplicatePhotos:progress', { phase: 'done' });
+    await dialog.showMessageBox({ type: 'error', title: 'Duplicate Photo Scan Failed', message: error.message || String(error) });
+  } finally {
+    duplicatePhotoScanRunning = false;
+  }
+}
+
 async function validateCollection() {
   try {
     verifyAccessions();
@@ -3021,6 +3105,7 @@ function createMenu() {
     createCollectionManagerWindow,
     createTreeWindow,
     validateDatabase,
+    findDuplicatePhotos,
     validateCollection,
     showAbout,
     backupArchive,
@@ -3161,10 +3246,10 @@ function verifyAccessions() {
   return result;
 } // verifyAccessions
 
-async function buildCollection() {
+function buildCollection() {
   try {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
     const selectedCollection = nconf.get('controls:selectedCollection');
-    
     if (!selectedCollection) {
       dialog.showMessageBoxSync(mainWindow, {
         type: 'warning',
@@ -3174,10 +3259,9 @@ async function buildCollection() {
       });
       return;
     }
-    
+
     verifyAccessions();
     const collection = accessionClass.collections.getCollection(selectedCollection);
-    
     if (!collection) {
       dialog.showMessageBoxSync(mainWindow, {
         type: 'error',
@@ -3187,108 +3271,21 @@ async function buildCollection() {
       });
       return;
     }
-    
-    // Ask if user wants to validate collection first
-    const validateResponse = dialog.showMessageBoxSync(mainWindow, {
-      type: 'question',
-      title: 'Validate Collection?',
-      message: `Export collection "${collection.text}"?`,
-      detail: `This will create a new directory with:\n• accessions.json (items and persons)\n• Media files (automatically linked or copied)\n\nWould you like to validate the collection first to check for missing items?`,
-      buttons: ['Validate First', 'Export Without Validation', 'Cancel'],
-      defaultId: 0,
-      cancelId: 2
+
+    const savedOptions = normalizeCollectionExportOptions(nconf.get('ui:collectionExport:options') || DEFAULT_COLLECTION_EXPORT_OPTIONS);
+    savedOptions.metadata = normalizeCollectionExportOptions({
+      metadata: nconf.get('ui:collectionExport:metadata') || savedOptions.metadata
+    }).metadata;
+    mainWindow.webContents.send('collection:exportRequested', {
+      collectionKey: selectedCollection,
+      collectionText: collection.text,
+      options: savedOptions,
+      destinationRoot: path.resolve(path.dirname(nconf.get('db:accessionsPath')), '..'),
+      existing: getCollectionExportOutputState(
+        selectedCollection,
+        path.resolve(path.dirname(nconf.get('db:accessionsPath')), '..')
+      )
     });
-    
-    if (validateResponse === 2) {
-      return; // User cancelled
-    }
-    
-    // If user chose to validate first
-    if (validateResponse === 0) {
-      try {
-        const validationResults = await accessionClass.collections.validateCollection(selectedCollection, accessionClass);
-        
-        if (validationResults.results.errorCount > 0 || validationResults.results.warningCount > 0) {
-          const continueResponse = dialog.showMessageBoxSync(mainWindow, {
-            type: 'warning',
-            title: 'Collection Has Issues',
-            message: `Collection "${collection.text}" has validation issues`,
-            detail: `Errors: ${validationResults.results.errorCount}\n` +
-                    `Warnings: ${validationResults.results.warningCount}\n\n` +
-                    `The full validation results are available in the log file.`,
-            buttons: ['Open Log File', 'Continue Export', 'Cancel'],
-            defaultId: 2,
-            cancelId: 2
-          });
-
-          if (continueResponse === 0) {
-            await shell.openPath(validationResults.logInfo.path);
-            return;
-          }
-
-          if (continueResponse === 2) {
-            return; // User cancelled
-          }
-        } else {
-          dialog.showMessageBoxSync(mainWindow, {
-            type: 'info',
-            title: 'Validation Passed',
-            message: `Collection is valid! Proceeding with export...`,
-            buttons: ['OK']
-          });
-        }
-      } catch (validationError) {
-        dialog.showMessageBoxSync(mainWindow, {
-          type: 'error',
-          title: 'Validation Error',
-          message: `Failed to validate collection: ${validationError.message}`,
-          buttons: ['OK']
-        });
-        return;
-      }
-    }
-    
-    // Perform the export
-    try {
-      const result = await buildCollectionHelper(accessionClass, selectedCollection, nconf.get('db:accessionsPath'));
-      
-      if (result.success) {
-        // Show success message with details
-        const detailMessage = result.warnings 
-          ? `${result.message}\n\nWarnings:\n${result.warnings}`
-          : result.message;
-        
-        const buttons = result.warningsLogPath ? ['OK', 'Open Log File'] : ['OK'];
-        const response = dialog.showMessageBoxSync(mainWindow, {
-          type: 'info',
-          title: 'Export Completed',
-          message: `Collection exported successfully`,
-          detail: detailMessage,
-          buttons
-        });
-
-        if (response === 1) {
-          await shell.openPath(result.warningsLogPath);
-        }
-      } else {
-        dialog.showMessageBoxSync(mainWindow, {
-          type: 'error',
-          title: 'Export Failed',
-          message: `Failed to export collection`,
-          detail: result.error || 'Unknown error',
-          buttons: ['OK']
-        });
-      }
-      
-    } catch (exportError) {
-      dialog.showMessageBoxSync(mainWindow, {
-        type: 'error',
-        title: 'Export Failed',
-        message: `Failed to export collection: ${exportError.message}`,
-        detail: exportError.stack || '',
-        buttons: ['OK']
-      });
-    }
   } catch (error) {
     console.error('buildCollection error:', error);
     dialog.showMessageBoxSync(mainWindow, {
@@ -3299,6 +3296,120 @@ async function buildCollection() {
     });
   }
 } // buildCollection
+
+function getCollectionExportOutputState(collectionKey, destinationRoot = null) {
+  try {
+    const collectionDirectory = getCollectionExportDirectory(nconf.get('db:accessionsPath'), collectionKey, destinationRoot);
+    const stats = fs.lstatSync(collectionDirectory);
+    if (stats.isSymbolicLink() || !stats.isDirectory()) return { archive: true, slides: true };
+    const entries = fs.readdirSync(collectionDirectory, { withFileTypes: true });
+    return {
+      archive: entries.some(entry => entry.name !== 'slides'),
+      slides: entries.some(entry => entry.name === 'slides')
+    };
+  } catch (_error) {
+    return { archive: false, slides: false };
+  }
+}
+
+async function performCollectionExport(request = {}, sender) {
+  try {
+    verifyAccessions();
+    const collectionKey = String(request.collectionKey || '');
+    const collection = accessionClass.collections.getCollection(collectionKey);
+    if (!collection) return { success: false, error: 'Collection not found.' };
+
+    const options = normalizeCollectionExportOptions(request);
+    if (!options.exportArchive && !options.exportSlides) {
+      return { success: false, error: 'Select at least one export type.' };
+    }
+
+    if (options.exportArchive) {
+      const validateResponse = await dialog.showMessageBox(mainWindow, {
+        type: 'question',
+        title: 'Validate Collection?',
+        message: `Export collection "${collection.text}"?`,
+        detail: 'Would you like to validate the Shoebox collection first to check for missing items?',
+        buttons: ['Validate First', 'Export Without Validation', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2
+      });
+      if (validateResponse.response === 2) return { success: false, cancelled: true };
+
+      if (validateResponse.response === 0) {
+        const validationResults = await accessionClass.collections.validateCollection(collectionKey, accessionClass);
+        const { errorCount, warningCount } = validationResults.results;
+        if (errorCount > 0 || warningCount > 0) {
+          const continueResponse = await dialog.showMessageBox(mainWindow, {
+            type: 'warning',
+            title: 'Collection Has Issues',
+            message: `Collection "${collection.text}" has validation issues`,
+            detail: `Errors: ${errorCount}\nWarnings: ${warningCount}\n\nThe full validation results are available in the log file.`,
+            buttons: ['Open Log File', 'Continue Export', 'Cancel'],
+            defaultId: 2,
+            cancelId: 2
+          });
+          if (continueResponse.response === 0) {
+            await shell.openPath(validationResults.logInfo.path);
+            return { success: false, cancelled: true };
+          }
+          if (continueResponse.response === 2) return { success: false, cancelled: true };
+        }
+      }
+    }
+
+    const result = { success: true, archiveResult: null, slidesResult: null };
+    const accessionsPath = nconf.get('db:accessionsPath');
+    const destinationRoot = path.resolve(request.destinationRoot || path.resolve(path.dirname(accessionsPath), '..'));
+    const collectionDirectory = await assertCollectionExportDestinationSafe(
+      accessionClass,
+      collectionKey,
+      accessionsPath,
+      destinationRoot
+    );
+    const sendProgress = progress => {
+      if (sender && !sender.isDestroyed()) sender.send('collection:exportProgress', progress);
+    };
+
+    if (options.exportArchive) {
+      sendProgress({ phase: 'archive', message: 'Preparing Shoebox collection…' });
+      result.archiveResult = await buildCollectionHelper(accessionClass, collectionKey, accessionsPath, destinationRoot);
+      if (!result.archiveResult.success) result.success = false;
+    }
+
+    if (options.exportSlides) {
+      try {
+        result.slidesResult = await exportCollectionSlides({
+          accessionClass,
+          collectionKey,
+          accessionsPath,
+          destinationRoot,
+          metadataOptions: options.metadata,
+          onProgress: progress => sendProgress({ phase: 'slides', ...progress })
+        });
+      } catch (error) {
+        result.slidesResult = { success: false, error: error.message || String(error) };
+      }
+      if (!result.slidesResult.success) result.success = false;
+    }
+
+    const previousMetadata = nconf.get('ui:collectionExport:metadata')
+      || nconf.get('ui:collectionExport:options')?.metadata;
+    const slidesSucceeded = result.slidesResult?.success === true;
+    const savedOptions = getCollectionExportOptionsForSave(options, slidesSucceeded, previousMetadata);
+    nconf.set('ui:collectionExport:options', savedOptions);
+    if (options.exportSlides && slidesSucceeded) {
+      nconf.set('ui:collectionExport:metadata', savedOptions.metadata);
+    }
+    nconf.save('user');
+
+    result.collectionDirectory = collectionDirectory;
+    return result;
+  } catch (error) {
+    console.error('Collection export failed:', error);
+    return { success: false, error: error.message || String(error) };
+  }
+} // performCollectionExport
 
 // ===== About Dialog =====
 

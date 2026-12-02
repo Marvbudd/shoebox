@@ -41,6 +41,82 @@ export function hmsToSeconds(hms) {
   return parseInt(parts[0]) * 3600 + parseInt(parts[1]) * 60 + parseFloat(parts[2]);
 }
 
+export function getCollectionExportDirectory(accessionsPath, collectionKey, outputRoot = null) {
+  const sourceDirectory = path.dirname(accessionsPath);
+  const resolvedRoot = path.resolve(outputRoot || path.resolve(sourceDirectory, '..'));
+  const collectionDirectory = path.resolve(resolvedRoot, String(collectionKey));
+  const relativeDirectory = path.relative(resolvedRoot, collectionDirectory);
+
+  if (!relativeDirectory || relativeDirectory.startsWith('..') || path.isAbsolute(relativeDirectory)) {
+    throw new Error('Collection key resolves outside the export directory.');
+  }
+
+  return collectionDirectory;
+}
+
+const isPathWithin = (parentPath, childPath) => {
+  const relativePath = path.relative(parentPath, childPath);
+  return relativePath === '' || (!relativePath.startsWith(`..${path.sep}`) && relativePath !== '..' && !path.isAbsolute(relativePath));
+};
+
+export async function assertCollectionExportDestinationSafe(accessionClass, collectionKey, accessionsPath, outputRoot = null) {
+  const defaultRoot = path.resolve(path.dirname(accessionsPath), '..');
+  const selectedRoot = await fsPromises.realpath(path.resolve(outputRoot || defaultRoot));
+  const collectionDirectory = getCollectionExportDirectory(accessionsPath, collectionKey, selectedRoot);
+  const collection = accessionClass.collections.getCollection(collectionKey);
+  if (!collection) throw new Error(`Collection "${collectionKey}" not found`);
+
+  let realCollectionDirectory = collectionDirectory;
+  try {
+    const destinationStats = await fsPromises.lstat(collectionDirectory);
+    if (destinationStats.isSymbolicLink() || !destinationStats.isDirectory()) {
+      throw new Error('Export destination must be a real directory, not a file or symbolic link.');
+    }
+    realCollectionDirectory = await fsPromises.realpath(collectionDirectory);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+
+  const archiveDirectory = await fsPromises.realpath(path.dirname(accessionsPath));
+  if (isPathWithin(archiveDirectory, realCollectionDirectory) || isPathWithin(realCollectionDirectory, archiveDirectory)) {
+    throw new Error(`Export destination overlaps source archive directory: ${archiveDirectory}`);
+  }
+
+  const sourceDirectories = new Set();
+  const archiveItems = accessionClass.accessionJSON?.accessions?.item;
+  const sourceItems = Array.isArray(archiveItems)
+    ? archiveItems.filter(item => item?.link && ['photo', 'audio', 'video'].includes(item.type))
+    : collection.getLinks().map(link => {
+      const itemView = accessionClass.getItemView(null, link);
+      return itemView ? { type: itemView.getType(), link } : null;
+    }).filter(Boolean);
+  for (const item of sourceItems) {
+    const sourcePath = accessionClass.getMediaPath(item.type, item.link);
+    try {
+      const realSourcePath = await fsPromises.realpath(sourcePath);
+      sourceDirectories.add(path.dirname(realSourcePath));
+    } catch (_error) {
+      // Missing collection media is reported by the normal export/validation flow.
+    }
+  }
+
+  for (const sourceDirectory of sourceDirectories) {
+    if (isPathWithin(sourceDirectory, realCollectionDirectory) || isPathWithin(realCollectionDirectory, sourceDirectory)) {
+      throw new Error(`Export destination overlaps source media directory: ${sourceDirectory}`);
+    }
+  }
+
+  return collectionDirectory;
+}
+
+async function clearCollectionExportContents(collectionDirectory) {
+  const entries = await fsPromises.readdir(collectionDirectory, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name === 'slides') continue;
+    await fsPromises.rm(path.join(collectionDirectory, entry.name), { recursive: true, force: true });
+  }
+}
+
 /**
  * Verify that accessionClass is initialized, create if needed
  * @param {Object} state - Application state object containing accessionClass and AccessionClass constructor
@@ -395,11 +471,12 @@ async function exportCollectionMedia(accessionClass, selectedCollection, sourceD
  * @param {string} accessionsPath - Path to accessions.json
  * @returns {Promise<Object>} Result object with success status and details
  */
-export async function buildCollection(accessionClass, selectedCollection, accessionsPath) {
+export async function buildCollection(accessionClass, selectedCollection, accessionsPath, outputRoot = null) {
   const sourceDir = path.dirname(accessionsPath);
-  const collectionDir = path.resolve(sourceDir, '../', selectedCollection);
+  let collectionDir;
   
   try {
+    collectionDir = await assertCollectionExportDestinationSafe(accessionClass, selectedCollection, accessionsPath, outputRoot);
     // Create collection directory if it doesn't exist
     try {
       await fsPromises.mkdir(collectionDir, { recursive: true });
@@ -408,10 +485,12 @@ export async function buildCollection(accessionClass, selectedCollection, access
     }
     
     // Verify it's a directory
-    const stats = await fsPromises.stat(collectionDir);
-    if (!stats.isDirectory()) {
+    const stats = await fsPromises.lstat(collectionDir);
+    if (!stats.isDirectory() || stats.isSymbolicLink()) {
       return { success: false, error: `${collectionDir} is not a directory` };
     }
+
+    await clearCollectionExportContents(collectionDir);
     
     // Create media subdirectories
     const mediaTypes = ['audio', 'photo', 'video'];

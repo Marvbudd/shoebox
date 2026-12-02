@@ -1,5 +1,29 @@
 <template>
   <div id="main" class="container" :class="{ 'photo-frame-mode': isPhotoFrameMode }" tabindex="0" @keydown="handleKeyDown">
+    <div v-if="duplicatePhotoProgress" class="duplicate-scan-overlay" role="status" aria-live="polite" @keydown.stop>
+      <div class="duplicate-scan-dialog">
+        <h2>Finding duplicate photos</h2>
+        <p>{{ duplicatePhotoProgress.phase === 'compare' ? 'Comparing photos' : 'Reading photos' }}<span v-if="duplicatePhotoProgress.total">: {{ duplicatePhotoProgress.completed }} / {{ duplicatePhotoProgress.total }}</span></p>
+        <progress v-if="duplicatePhotoProgress.total" :value="duplicatePhotoProgress.completed" :max="duplicatePhotoProgress.total"></progress>
+        <progress v-else></progress>
+      </div>
+    </div>
+    <CollectionExportDialog
+      :open="Boolean(collectionExportRequest)"
+      :collection-key="collectionExportRequest?.collectionKey || ''"
+      :collection-text="collectionExportRequest?.collectionText || ''"
+      :defaults="collectionExportRequest?.options || null"
+      :default-root="collectionExportRequest?.destinationRoot || ''"
+      :existing="collectionExportRequest?.existing || null"
+      :preview="collectionExportPreview"
+      :progress="collectionExportProgress"
+      :running="collectionExportRunning"
+      :result="collectionExportResult"
+      @close="closeCollectionExportDialog"
+      @submit="runCollectionExport"
+      @preview-options-change="handleCollectionExportOptionsChange"
+    />
+
     <!-- Header with navigation columns and preview title -->
     <header id="mainHeader" class="header" v-show="!isPhotoFrameMode">
       <div id="navHeader" v-html="navHeader"></div>
@@ -115,10 +139,11 @@ import {
   FACE_OVERLAY_MODE,
   FACE_OVERLAY_STYLE,
   getNextFaceOverlayMode,
-  normalizeFaceOverlayMode
+  normalizeFaceOverlayMode,
+  resolveSavedFaceOverlayMode
 } from '../../shared/faceOverlayEngine.js';
-import { renderPreviewSnapshotDataUrl } from '../../shared/previewSnapshotRenderer.js';
 import { buildSnapshotFacesFromFaceTags } from '../../shared/snapshotFaceBuilders.js';
+import CollectionExportDialog from './CollectionExportDialog.vue';
 
 // Reactive state
 const sortBy = ref('1'); // By Date
@@ -158,6 +183,16 @@ const previewContent = ref('Move mouse over the left column to select something 
 const detailContent = ref('');
 const currentFaceTags = ref(null);
 const hoveredFaceTagIndex = ref(null);
+const duplicatePhotoProgress = ref(null);
+let removeDuplicatePhotoProgressListener = null;
+const collectionExportRequest = ref(null);
+const collectionExportPreview = ref(null);
+const collectionExportProgress = ref(null);
+const collectionExportRunning = ref(false);
+const collectionExportResult = ref(null);
+let removeCollectionExportRequestListener = null;
+let removeCollectionExportProgressListener = null;
+let collectionExportPreviewRequest = 0;
 
 const detailsExpanded = ref(false);
 
@@ -216,28 +251,63 @@ const openSnapshotForPreview = async (type, link) => {
     return;
   }
 
-  const previewImg = document.getElementById('previewImg');
   const faces = buildSnapshotFacesFromFaceTags(currentFaceTags.value || []);
-
-  const snapshotResult = renderPreviewSnapshotDataUrl({
-    imageElement: previewImg,
-    faces,
-    mode: faceTagsMode.value,
-    hoveredFaceIndex: hoveredFaceTagIndex.value
-  });
-
-  if (!snapshotResult.success) {
-    alert(snapshotResult.error || 'Failed to create snapshot.');
-    return;
-  }
-
-  const result = await window.electronAPI.openMediaSnapshotImageExternal({
-    dataUrl: snapshotResult.dataUrl,
-    link
+  const result = await window.electronAPI.openMediaSnapshotExternal({
+    type,
+    link,
+    overlaySnapshot: { faces, mode: faceTagsMode.value }
   });
 
   if (!result?.success) {
     alert(`Failed to open snapshot: ${result?.error || 'unknown error'}`);
+  }
+};
+
+const closeCollectionExportDialog = () => {
+  if (collectionExportRunning.value) return;
+  collectionExportRequest.value = null;
+  collectionExportResult.value = null;
+  collectionExportProgress.value = null;
+  collectionExportPreview.value = null;
+  collectionExportPreviewRequest++;
+};
+
+const renderCollectionExportPreview = async (metadataOptions) => {
+  const request = collectionExportRequest.value;
+  if (!request?.collectionKey) return;
+
+  const requestId = ++collectionExportPreviewRequest;
+  collectionExportPreview.value = { loading: true };
+  try {
+    const preview = await window.electronAPI.getCollectionSlidePreview(request.collectionKey, metadataOptions);
+    if (requestId === collectionExportPreviewRequest) {
+      collectionExportPreview.value = preview;
+    }
+  } catch (error) {
+    if (requestId === collectionExportPreviewRequest) {
+      collectionExportPreview.value = { loading: false, error: error.message || String(error) };
+    }
+  }
+};
+
+const handleCollectionExportOptionsChange = (metadataOptions) => {
+  void renderCollectionExportPreview(metadataOptions);
+};
+
+const runCollectionExport = async (options) => {
+  if (!collectionExportRequest.value?.collectionKey) return;
+  collectionExportRunning.value = true;
+  collectionExportResult.value = null;
+  collectionExportProgress.value = null;
+  try {
+    collectionExportResult.value = await window.electronAPI.exportCollection({
+      collectionKey: collectionExportRequest.value.collectionKey,
+      ...options
+    });
+  } catch (error) {
+    collectionExportResult.value = { success: false, error: error.message || String(error) };
+  } finally {
+    collectionExportRunning.value = false;
   }
 };
 
@@ -335,11 +405,7 @@ const renderItems = (listObject, preserveSort = false, restoreState = null) => {
   audioChecked.value = listObject.audioChecked ?? true;
   videoChecked.value = listObject.videoChecked ?? true;
   limitChecked.value = listObject.limitChecked ?? false;
-  const savedMode = listObject.faceTagsMode;
-  const normalizedMode = normalizeFaceOverlayMode(savedMode);
-  faceTagsMode.value = normalizedMode !== FACE_OVERLAY_MODE.OFF
-    ? normalizedMode
-    : ((listObject.showFaceTags ?? false) ? FACE_OVERLAY_MODE.REGIONS : FACE_OVERLAY_MODE.OFF);
+  faceTagsMode.value = resolveSavedFaceOverlayMode(listObject.faceTagsMode, listObject.showFaceTags);
   
   // Always update sortBy from server (server is source of truth)
   sortBy.value = listObject.sortBy || '1';
@@ -2135,6 +2201,20 @@ const handleKeyDown = async (event) => {
 
 // Initialize on mount
 onMounted(() => {
+  removeDuplicatePhotoProgressListener = window.electronAPI.onDuplicatePhotoProgress((progress) => {
+    duplicatePhotoProgress.value = progress.phase === 'done' ? null : progress;
+  });
+  removeCollectionExportRequestListener = window.electronAPI.onCollectionExportRequested((request) => {
+    collectionExportRequest.value = request;
+    collectionExportResult.value = null;
+    collectionExportProgress.value = null;
+    collectionExportPreview.value = null;
+    collectionExportRunning.value = false;
+  });
+  removeCollectionExportProgressListener = window.electronAPI.onCollectionExportProgress((progress) => {
+    collectionExportProgress.value = progress;
+  });
+
   // Load items - preserveSort=true means don't send sort to server, let it use saved value
   loadItems(true);
   
@@ -2231,6 +2311,10 @@ onMounted(() => {
 
 // Cleanup on unmount
 onUnmounted(() => {
+  removeDuplicatePhotoProgressListener?.();
+  removeCollectionExportRequestListener?.();
+  removeCollectionExportProgressListener?.();
+
   // Stop slideshow and clear timers
   if (cycleTimer.value) {
     clearInterval(cycleTimer.value);
@@ -2269,6 +2353,30 @@ onUnmounted(() => {
 </script>
 
 <style>
+.duplicate-scan-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100001;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 20, 24, 0.62);
+}
+
+.duplicate-scan-dialog {
+  width: min(420px, 100%);
+  padding: 24px;
+  border: 1px solid #87949b;
+  border-radius: 6px;
+  background: #f7f8f6;
+  color: #202a30;
+  box-shadow: 0 18px 56px rgba(0, 0, 0, 0.36);
+}
+
+.duplicate-scan-dialog h2 { margin: 0; font-size: 19px; }
+.duplicate-scan-dialog p { margin: 14px 0 10px; }
+.duplicate-scan-dialog progress { width: 100%; }
+
 /* Import the existing index.css styles */
 
 /* Reference banner styles */

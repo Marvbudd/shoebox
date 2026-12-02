@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-01
+
+### Added
+- **Find Duplicate Photos**: Scan the archive for likely visually matching photos, including resized or recompressed copies, and create a timestamped review report with file paths and symlink targets. No photos are changed or deleted.
+- **Combined Collection export**: Choose Shoebox archive export, labelled Slides export, or both from one dialog. Slides are full-resolution JPEGs in a separate `slides` folder, with selectable people labels, date, location and description. The dialog previews the selected annotations; the saved date, location and description choices are reused for Shift-click snapshots.
+- **Choose Collection export location**: The combined export dialog lets operators choose an output folder, defaulting to the previous location. Export is blocked when the destination overlaps the source archive or source media directories.
+
+### Security
+- Updated `undici`, `glob` and `minimatch` resolutions to patched versions for advisories reported after the latest Dependabot sync.
+- Updated build tooling to patched `cross-spawn` 7.1.2 and temporarily pinned `tar` to the unaffected 7.5.21 release to avoid a newly reported 7.5.22 extraction hang.
+
+### Fixed
+- **Face Labels and snapshots**: Main Window and Media Manager keep separate Face Labels settings, without automatic mode changes. Shift-click snapshots use the current window's face mode and are saved as JPEGs; cancelling or previewing a Slides export no longer changes saved annotation choices.
+- **Media Manager face hover**: Hovering a face assignment highlights its region even when Face Labels is Off, without changing the saved setting.
+- **Collection export replacement behavior**: Re-exporting a Shoebox collection clears existing destination contents except the separately exported `slides` folder; selecting Slides replaces that folder as well.
+
 ## [4.1.1] - 2026-10-16
 
 ### Changed

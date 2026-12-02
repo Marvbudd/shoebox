@@ -81,13 +81,16 @@ Dependabot PRs only touch manifests and lockfiles. Past stash-pop conflicts were
 
 | Workspace | Resolution | Why it exists |
 |-----------|-----------|---------------|
+| root | `cross-spawn ^7.1.0` | Updates build tooling to a patched version for Windows command injection in GHSA-ghv9-86vm-4v8m. |
+| root, `app/` | `tar 7.5.21` | Temporarily avoids the synchronous extraction hang in GHSA-25mm-r35j-6hgm, affecting 7.5.22 through 7.x, while retaining the major version required by build tooling. Revisit when upstream consumers support a patched version. |
 | root | `node-fetch ^2.7.0` | `@tensorflow/tfjs-core@1.7.0` (via `face-api.js`) pins `~2.1.2`, which has a high-severity advisory. 2.7.0 passes the face-api smoke test above. |
-| root | `undici 7.30.0` | `node-gyp@12.4.0` asks for `^6.25.0`; `@electron/get` asks for `^7.24.4`. |
-| root | `minimatch ^10.2.5` | `@electron/asar`, `@electron/universal`, `dir-compare`, `filelist` and `glob@7` ask for `^3` through `^9`. |
+| root | `undici 7.30.1` | Fixes advisories affecting 7.30.0; `node-gyp@12.4.0` asks for `^6.25.0` and `@electron/get` asks for `^7.24.4`. |
+| root | `minimatch@^9.0.3` and `minimatch@^10.2.5` to `^11.0.4` | Fixes GHSA-g3hv-75wg-m249 for Electron packaging dependencies without overriding older ranges used by `glob@7`. |
+| root, `app/` | `glob@^13.0.0` to `^14.0.3` | Fixes GHSA-3g3m-2fjr-6pw4 in `cacache` while leaving `glob@7` unchanged. |
 | root | `node-abi 4.35.0` | `prebuild-install@7.1.3` asks for `^3.3.0`. 4.35.0 knows the ABIs for Electron 41 to 44 (added in 4.0.2 for Electron 41). |
 | `app/` | `node-fetch ^2.7.0` | Same `tfjs-core` pin as above. |
 
-Tested by removal: dropping root `undici` and `minimatch` kept the audit clean but split the tree (undici 6.29.0 beside 7.30.0; minimatch 3.1.5, 5.1.9, 9.0.9 and 10.x). They are kept to hold a single version, and can be removed if that does not matter.
+The `glob` and `minimatch` resolutions cross major versions. Test packaging and legacy `glob@7` matching after changing them; a blanket `minimatch` override breaks `glob@7`.
 
 Removed as redundant on 2026-10-14, because every dependent's range already accepts the patched version: `http-cache-semantics` and `source-map-js` (root); `http-cache-semantics`, `undici` and `minimatch` (`app/`).
 

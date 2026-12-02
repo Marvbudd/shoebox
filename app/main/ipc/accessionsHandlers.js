@@ -12,10 +12,9 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import canvas from 'canvas';
 import { AccessionClass } from '../../main/utils/AccessionClass.js';
+import { DEFAULT_COLLECTION_EXPORT_OPTIONS, renderPhotoSnapshotBuffer } from '../utils/PhotoExportService.js';
 import { validateMediaDirectory } from '../utils/helpers.js';
-import { FACE_OVERLAY_STYLE } from '../../render/vue/shared/faceOverlayEngine.js';
 
 /**
  * Register accessions and media IPC handlers
@@ -258,85 +257,38 @@ export function registerAccessionsHandlers(
       const accessionClass = getAccessionClass();
       const type = payload.type;
       const link = payload.link;
-      const overlaySnapshot = payload.overlaySnapshot || null;
 
       if (type !== 'photo' || !link) {
         return { success: false, error: 'Snapshot export requires a photo link' };
       }
 
-      const baseDir = path.dirname(accessionClass.accessionFilename);
-      const fullPath = path.resolve(baseDir, type, link);
+      const itemView = accessionClass.getItemView(null, link);
+      if (!itemView || itemView.getType() !== 'photo') {
+        return { success: false, error: `Photo not found: ${link}` };
+      }
+
+      const fullPath = accessionClass.getMediaPath(type, link);
       if (!fs.existsSync(fullPath)) {
         return { success: false, error: `Photo not found: ${fullPath}` };
       }
-      const sourceImage = await canvas.loadImage(fullPath);
-      if (!sourceImage || !sourceImage.width || !sourceImage.height) {
-        return { success: false, error: 'Unable to decode source photo for snapshot' };
-      }
-
-      const renderCanvas = canvas.createCanvas(sourceImage.width, sourceImage.height);
-      const ctx = renderCanvas.getContext('2d');
-      ctx.drawImage(sourceImage, 0, 0, sourceImage.width, sourceImage.height);
-
-      const mode = overlaySnapshot?.mode || 'off';
-      const faces = Array.isArray(overlaySnapshot?.faces) ? overlaySnapshot.faces : [];
-
-      if (mode !== 'off') {
-        ctx.textBaseline = 'alphabetic';
-        for (let index = 0; index < faces.length; index++) {
-          const face = faces[index];
-          const region = face?.region;
-          if (!region) continue;
-
-          const w = Number(region.w || 0) * sourceImage.width;
-          const h = Number(region.h || 0) * sourceImage.height;
-          const x = Number(region.x || 0) * sourceImage.width - (w / 2);
-          const y = Number(region.y || 0) * sourceImage.height - (h / 2);
-
-          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
-            continue;
-          }
-
-          ctx.strokeStyle = '#ff6600';
-          ctx.lineWidth = FACE_OVERLAY_STYLE.borderWidth;
-          ctx.strokeRect(x, y, w, h);
-
-          const numberText = face?.numberText || String(index + 1);
-          ctx.font = FACE_OVERLAY_STYLE.numberFont;
-          const numberWidth = ctx.measureText(numberText).width;
-          const numberHeight = FACE_OVERLAY_STYLE.numberBoxHeight;
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-          ctx.fillRect(x + 2, y + 2, numberWidth + 10, numberHeight);
-          ctx.fillStyle = '#ff6600';
-          ctx.fillText(numberText, x + 6, y + FACE_OVERLAY_STYLE.numberTextYOffset);
-
-          const label = String(face?.label || '').trim();
-          if (label.length === 0) {
-            continue;
-          }
-
-          ctx.font = FACE_OVERLAY_STYLE.labelFont;
-          const labelWidth = Math.ceil(ctx.measureText(label).width) + 12;
-          const labelHeight = FACE_OVERLAY_STYLE.labelBoxHeight;
-          const labelX = Math.max(0, Math.min(sourceImage.width - labelWidth, x + 2));
-          const labelYAbove = y - (labelHeight + 6);
-          const labelY = labelYAbove < 0
-            ? Math.min(sourceImage.height - labelHeight, y + h + 6)
-            : labelYAbove;
-
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
-          ctx.fillRect(labelX, labelY, labelWidth, labelHeight);
-          ctx.fillStyle = '#ffffff';
-          ctx.fillText(label, labelX + 5, labelY + FACE_OVERLAY_STYLE.labelTextYOffset);
-        }
-      }
+      const metadataOptions = payload.metadataOptions
+        || nconf.get('ui:collectionExport:metadata')
+        || DEFAULT_COLLECTION_EXPORT_OPTIONS.metadata;
+      const imageBuffer = await renderPhotoSnapshotBuffer({
+        sourcePath: fullPath,
+        itemView,
+        faces: Array.isArray(payload.overlaySnapshot?.faces) ? payload.overlaySnapshot.faces : undefined,
+        metadataOptions,
+        faceMode: payload.overlaySnapshot?.mode,
+        format: 'jpeg'
+      });
 
       const safeStem = String(link)
         .replace(/[^a-zA-Z0-9._-]+/g, '_')
         .replace(/^_+|_+$/g, '')
         .slice(0, 80) || 'snapshot';
 
-      const fileName = `shoebox-snapshot-${safeStem}-${Date.now()}-${crypto.randomUUID()}.png`;
+      const fileName = `shoebox-snapshot-${safeStem}-${Date.now()}-${crypto.randomUUID()}.jpg`;
       const cacheRoot = process.env.XDG_CACHE_HOME
         ? path.resolve(process.env.XDG_CACHE_HOME)
         : path.join(os.homedir(), '.cache');
@@ -350,7 +302,7 @@ export function registerAccessionsHandlers(
         outFile = path.join(os.tmpdir(), fileName);
       }
 
-      fs.writeFileSync(outFile, renderCanvas.toBuffer('image/png'));
+      fs.writeFileSync(outFile, imageBuffer);
 
       const openResult = await shell.openPath(outFile);
       if (openResult) {

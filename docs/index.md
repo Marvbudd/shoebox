@@ -29,6 +29,11 @@ features:
   - icon: 👤
     title: Face Detection
     details: Automatically detect and tag faces in photos, then use batch detection and person-centric batch face assignment for large collections.
+
+  - icon: 🔍
+    title: Duplicate Photo Identification
+    details: Find likely duplicate photos, including resized or recompressed copies, and review them before deciding what to remove.
+    link: /features/metadata#finding-duplicate-photos
   
   - icon: 🗂️
     title: Collections
@@ -71,6 +76,7 @@ Shoebox is a desktop application for organizing and curating your family's multi
 - **Offline-First**: All data stored locally on your computer
 - **Privacy-Focused**: No cloud upload, your memories stay with you
 - **Face Detection**: Built-in AI-powered face recognition
+- **Duplicate Photo Identification**: Find likely matching photos for manual review, including resized or recompressed copies
 - **Batch Face Detection**: Collection-wide phase 1 processing from Media Manager
 - **Batch Face Assignment**: Descriptor-by-descriptor unresolved review in Person Manager
 - **Flexible Organization**: Create collections and add rich metadata

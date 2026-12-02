@@ -51,6 +51,13 @@ export function normalizeFaceOverlayMode(mode) {
   return LEGACY_FACE_OVERLAY_MODE_MAP[mode] || FACE_OVERLAY_MODE.OFF;
 }
 
+export function resolveSavedFaceOverlayMode(mode, legacyShowFaceTags) {
+  if (FACE_OVERLAY_MODE_SEQUENCE.includes(mode) || Object.hasOwn(LEGACY_FACE_OVERLAY_MODE_MAP, mode)) {
+    return normalizeFaceOverlayMode(mode);
+  }
+  return legacyShowFaceTags === true ? FACE_OVERLAY_MODE.REGIONS : FACE_OVERLAY_MODE.OFF;
+}
+
 function rectsOverlap(a, b) {
   return !(
     a.x + a.w <= b.x
@@ -153,6 +160,7 @@ export function computeFaceOverlayLayout({
   offsetY = 0,
   mode = FACE_OVERLAY_MODE.OFF,
   hoveredFaceIndex = null,
+  highlightHoveredRegion = false,
   measureText
 }) {
   if (!Number.isFinite(renderWidth) || !Number.isFinite(renderHeight) || renderWidth <= 0 || renderHeight <= 0) {
@@ -255,6 +263,10 @@ export function computeFaceOverlayLayout({
       }
 
       if (resolvedMode === FACE_OVERLAY_MODE.ON && isHoveredFace) {
+        resolvedRegionVisible = true;
+      }
+
+      if (highlightHoveredRegion && isHoveredFace) {
         resolvedRegionVisible = true;
       }
 

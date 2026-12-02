@@ -33,6 +33,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Open a renderer-generated snapshot image via OS default app
   openMediaSnapshotImageExternal: (payload) => ipcRenderer.invoke('media:openSnapshotImageExternal', payload),
 
+  // Open the shared collection export workflow from the application menu
+  onCollectionExportRequested: (callback) => {
+    const listener = (_event, request) => callback(request);
+    ipcRenderer.on('collection:exportRequested', listener);
+    return () => ipcRenderer.removeListener('collection:exportRequested', listener);
+  },
+
+  exportCollection: (options) => ipcRenderer.invoke('collection:export', options),
+  chooseCollectionExportDestination: (currentRoot, collectionKey) => ipcRenderer.invoke('collection:exportDestination:choose', currentRoot, collectionKey),
+  getCollectionSlidePreview: (collectionKey, metadataOptions) => ipcRenderer.invoke('collection:slidePreview', collectionKey, metadataOptions),
+  onCollectionExportProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('collection:exportProgress', listener);
+    return () => ipcRenderer.removeListener('collection:exportProgress', listener);
+  },
+
+  onDuplicatePhotoProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('duplicatePhotos:progress', listener);
+    return () => ipcRenderer.removeListener('duplicatePhotos:progress', listener);
+  },
+
   // Prevent display sleep/screensaver during slideshow
   setSlideshowDisplaySleepBlock: (shouldBlock) => ipcRenderer.invoke('slideshow:setDisplaySleepBlock', shouldBlock),
   
