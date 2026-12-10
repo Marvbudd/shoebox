@@ -21,7 +21,7 @@
     "face-api.js": "^0.22.2",
     "handlebars": "^4.7.10",
     "nconf": "^0.13.0",
-    "ssim.js": "^3.5.0"
+    "ssim.js": "^5.0.1"
   },
   "resolutions": {
     "glob@^13.0.0": "^14.0.3",
