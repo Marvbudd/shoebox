@@ -143,7 +143,7 @@
   "devDependencies": {
     "@algolia/client-search": "^5.67.0",
     "@vitejs/plugin-vue": "^6.1.1",
-    "algoliasearch": "^5.66.0",
+    "algoliasearch": "^5.67.0",
     "electron": "^44.12.2",
     "search-insights": "^2.17.3"
   }
